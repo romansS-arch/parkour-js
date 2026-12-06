@@ -1,0 +1,728 @@
+
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>PIXEL CITY PARKOUR</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;overflow:hidden;background:#14233c;font-family:Arial;touch-action:none}
+canvas{display:block;width:100vw;height:100dvh;image-rendering:pixelated}
+#hud{position:absolute;top:10px;left:10px;padding:10px;background:#10213be8;color:white;border:2px solid #8bdcff;border-radius:10px;font-size:13px;font-weight:bold;line-height:1.8;pointer-events:none}
+#controls{position:absolute;bottom:20px;left:0;width:100%;display:flex;justify-content:space-between;padding:0 20px;pointer-events:none}
+.group{display:flex;gap:12px;pointer-events:auto}
+.ctrl{width:65px;height:65px;border:3px solid #ffffffaa;border-radius:16px;background:#172b50e8;color:white;font-size:27px;font-weight:bold;touch-action:none;user-select:none;-webkit-user-select:none;pointer-events:auto}
+#jump{width:85px;height:85px;border-radius:50%;background:#087be5}
+#message{position:absolute;top:43%;width:100%;text-align:center;color:white;font-size:27px;font-weight:bold;text-shadow:3px 3px #123;pointer-events:none}
+#menu{position:absolute;inset:0;background:#101b2bea;display:flex;align-items:center;justify-content:center;color:white;text-align:center;padding:20px}
+.panel{max-width:380px;width:100%;background:#1c3557;border:3px solid #64caff;border-radius:20px;padding:25px}
+h1{color:#74d5ff}
+button{cursor:pointer}
+.play{background:#1596e8;color:white;border:0;padding:14px 35px;border-radius:10px;font-weight:bold;font-size:18px}
+</style>
+</head>
+<body>
+
+<canvas id="game"></canvas>
+
+<div id="hud">
+ 🏙️ PIXEL CITY<br>
+ LEVEL: <span id="level">1</span>/10<br>
+ 💎 KOIN: <span id="coins">0</span><br>
+ 🦘 JUMP: <span id="jumps">2</span>/2<br>
+ ⭐ <span id="power">NORMAL</span>
+</div>
+
+<div id="message"></div>
+
+<div id="controls">
+ <div class="group">
+  <button class="ctrl" id="left">◀</button>
+  <button class="ctrl" id="right">▶</button>
+ </div>
+ <button class="ctrl" id="jump">⬆</button>
+</div>
+
+<div id="menu">
+ <div class="panel">
+  <h1>🏙️ PIXEL CITY</h1>
+  <h3>PARKOUR ADVENTURE</h3>
+  <p>Jelajahi kota pixel, kumpulkan koin, lompat dan temukan bintang biru untuk terbang!</p>
+  <button class="play" id="start">PLAY GAME</button>
+  <p style="font-size:13px;line-height:1.8">
+   HP: Gunakan tombol layar<br>
+   PC: A/D atau panah kiri/kanan<br>
+   JUMP: Tombol ⬆ atau SPACE<br>
+   DOUBLE JUMP: Tekan lompat dua kali
+  </p>
+ </div>
+</div>
+
+<script>
+const canvas=document.getElementById("game");
+const ctx=canvas.getContext("2d");
+
+let W=innerWidth,H=innerHeight,DPR=1;
+
+function resize(){
+ W=innerWidth;
+ H=innerHeight;
+ DPR=Math.min(devicePixelRatio||1,2);
+ canvas.width=W*DPR;
+ canvas.height=H*DPR;
+ canvas.style.width=W+"px";
+ canvas.style.height=H+"px";
+ ctx.setTransform(DPR,0,0,DPR,0,0);
+}
+addEventListener("resize",resize);
+resize();
+
+const $=id=>document.getElementById(id);
+
+let running=false;
+let level=1;
+let coins=0;
+let camera=0;
+let tick=0;
+let finishX=0;
+let powerTimer=0;
+let messageTimer=0;
+
+let keys={left:false,right:false};
+let platforms=[];
+let spikes=[];
+let gems=[];
+let stars=[];
+let checkpoints=[];
+let checkpoint={x:60,y:430};
+
+const player={
+ x:60,y:300,w:27,h:38,
+ vx:0,vy:0,
+ grounded:false,
+ jumps:0,
+ maxJumps:2,
+ flying:false
+};
+
+function rand(seed){
+ let v=Math.sin(seed*127.1+level*311.7)*43758.5453;
+ return v-Math.floor(v);
+}
+
+function hud(){
+ $("level").textContent=level;
+ $("coins").textContent=coins;
+ $("jumps").textContent=2-player.jumps;
+ $("power").textContent=player.flying?"SKY SLIDE":"NORMAL";
+}
+
+function say(text,time=1000){
+ $("message").textContent=text;
+ messageTimer=time;
+}
+
+function buildLevel(){
+ platforms=[];
+ spikes=[];
+ gems=[];
+ stars=[];
+ checkpoints=[];
+
+ let x=0;
+
+ platforms.push({x:0,y:430,w:380,h:100});
+ x=380;
+
+ for(let i=0;i<12+level;i++){
+  let gap=65;
+  let width=155+rand(i+10)*75;
+  let y=350+rand(i+20)*85;
+  y=Math.max(260,Math.min(430,y));
+
+  x+=gap;
+  platforms.push({x,y,w:width,h:100});
+
+  // Rintangan menempel pada platform
+  if(i%3===1 && width>150){
+   spikes.push({
+    x:x+width-48,
+    y:y-25,
+    w:35,
+    h:25
+   });
+  }
+
+  if(i%2===0){
+   gems.push({
+    x:x+width/2,
+    y:y-45,
+    taken:false
+   });
+  }
+
+  if(i%3===0){
+   stars.push({
+    x:x+width/2,
+    y:y-120,
+    taken:false,
+    phase:rand(i+40)*6
+   });
+  }
+
+  if(i===4||i===9){
+   checkpoints.push({
+    x:x+width/2,
+    y:y,
+    active:false
+   });
+  }
+
+  x+=width;
+ }
+
+ platforms.push({
+  x:x+70,
+  y:420,
+  w:300,
+  h:100
+ });
+
+ finishX=x+270;
+
+ player.x=60;
+ player.y=392;
+ player.vx=0;
+ player.vy=0;
+ player.grounded=false;
+ player.jumps=0;
+ player.flying=false;
+
+ camera=0;
+ powerTimer=0;
+ checkpoint={x:60,y:430};
+
+ hud();
+}
+
+function startGame(){
+ $("menu").style.display="none";
+ running=true;
+ level=1;
+ coins=0;
+ buildLevel();
+}
+
+$("start").addEventListener("click",startGame);
+
+// ================= BACKGROUND =================
+
+function drawSky(){
+ let g=ctx.createLinearGradient(0,0,0,H);
+ g.addColorStop(0,"#3a91d3");
+ g.addColorStop(1,"#c5edff");
+ ctx.fillStyle=g;
+ ctx.fillRect(0,0,W,H);
+
+ // Matahari
+ ctx.fillStyle="#fff0a2";
+ ctx.fillRect(W-120,65,65,65);
+
+ // Awan
+ for(let i=0;i<8;i++){
+  let x=((i*190-camera*.15+tick*.15)%(W+250)+W+250)%(W+250)-120;
+  let y=65+(i%3)*55;
+
+  ctx.fillStyle="#fff";
+  ctx.fillRect(x,y,75,18);
+  ctx.fillRect(x+15,y-13,35,20);
+  ctx.fillRect(x+48,y-7,32,15);
+ }
+
+ drawBuildings(.20,.45,0);
+ drawBuildings(.42,.60,1);
+ drawBuildings(.65,.72,2);
+}
+
+function drawBuildings(speed,baseY,layer){
+ const unit=145;
+ let offset=(camera*speed)%unit;
+ let start=-unit-offset;
+
+ let colors=[
+  ["#91b4ce","#789dbd","#a0bdd2"],
+  ["#5e7e9f","#496a8b","#7591ac"],
+  ["#354f70","#405d7e","#2c4666"]
+ ];
+
+ for(let i=0;i<Math.ceil(W/unit)+3;i++){
+  let x=start+i*unit;
+  let id=Math.floor(camera*speed/unit)+i;
+
+  let height=120+rand(id+layer*1000)*170;
+  let y=H*baseY-height;
+
+  ctx.fillStyle=colors[layer][Math.floor(rand(id+layer*500)*3)];
+  ctx.fillRect(x,y,unit-7,height+130);
+
+  ctx.fillStyle="#263e5d";
+  ctx.fillRect(x+8,y-7,unit-23,9);
+
+  // Jendela statis
+  for(let row=0;row<9;row++){
+   for(let col=0;col<4;col++){
+    let seed=Math.abs(id*10000+layer*100000+row*100+col);
+    if(rand(seed)>.2){
+     ctx.fillStyle=layer===2?"#ffdf9c":"#d1edff";
+     ctx.fillRect(x+13+col*27,y+18+row*27,12,15);
+    }
+   }
+  }
+
+  if(id%4===0){
+   ctx.fillStyle="#e95e5e";
+   ctx.fillRect(x+25,y+height*.5,65,22);
+   ctx.fillStyle="white";
+   ctx.font="bold 10px Arial";
+   ctx.fillText("CITY",x+40,y+height*.5+15);
+  }
+ }
+}
+
+function drawStreet(){
+ let y=H-65;
+ ctx.fillStyle="#384958";
+ ctx.fillRect(0,y,W,65);
+ ctx.fillStyle="#697b8b";
+ ctx.fillRect(0,y,W,7);
+
+ let offset=(camera*.8)%100;
+ ctx.fillStyle="#f8dc83";
+
+ for(let x=-100-offset;x<W+100;x+=100){
+  ctx.fillRect(x,y+32,45,5);
+ }
+
+ // Pohon
+ for(let i=0;i<8;i++){
+  let x=((i*230-camera*.7)%(W+260)+W+260)%(W+260)-100;
+  ctx.fillStyle="#785039";
+  ctx.fillRect(x,y-42,12,45);
+  ctx.fillStyle="#288353";
+  ctx.fillRect(x-18,y-65,48,30);
+  ctx.fillStyle="#43ad68";
+  ctx.fillRect(x-9,y-78,29,20);
+ }
+
+ // Lampu
+ for(let i=0;i<6;i++){
+  let x=((i*260-camera*.7)%(W+300)+W+300)%(W+300)-100;
+  ctx.fillStyle="#263c50";
+  ctx.fillRect(x,y-65,6,65);
+  ctx.fillRect(x,y-67,32,6);
+  ctx.fillStyle="#fff1a2";
+  ctx.fillRect(x+23,y-64,10,9);
+ }
+}
+
+// ================= WORLD =================
+
+function drawWorld(){
+ ctx.save();
+ ctx.translate(-camera,0);
+
+ // Platform
+ for(let p of platforms){
+  ctx.fillStyle="#596d80";
+  ctx.fillRect(p.x,p.y,p.w,p.h);
+  ctx.fillStyle="#55d58b";
+  ctx.fillRect(p.x,p.y,p.w,8);
+  ctx.fillStyle="#a3d7e6";
+  ctx.fillRect(p.x,p.y+8,p.w,5);
+
+  for(let x=p.x+15;x<p.x+p.w;x+=35){
+   ctx.fillStyle="#435a6e";
+   ctx.fillRect(x,p.y+30,3,45);
+  }
+ }
+
+ // Duri
+ for(let s of spikes){
+  ctx.fillStyle="#f3f5fa";
+  for(let x=s.x;x<s.x+s.w;x+=12){
+   ctx.beginPath();
+   ctx.moveTo(x,s.y+s.h);
+   ctx.lineTo(x+6,s.y);
+   ctx.lineTo(x+12,s.y+s.h);
+   ctx.fill();
+  }
+  ctx.fillStyle="#df4050";
+  ctx.fillRect(s.x,s.y+s.h-4,s.w,4);
+ }
+
+ // Koin
+ for(let g of gems){
+  if(g.taken)continue;
+  ctx.fillStyle="#ffce31";
+  ctx.beginPath();
+  ctx.arc(g.x,g.y,9,0,Math.PI*2);
+  ctx.fill();
+  ctx.fillStyle="#fff2a2";
+  ctx.fillRect(g.x-3,g.y-5,3,7);
+ }
+
+ // BINTANG BIRU
+ for(let s of stars){
+  if(s.taken)continue;
+
+  let sy=s.y+Math.sin(tick*.06+s.phase)*6;
+
+  ctx.save();
+  ctx.shadowColor="#00aaff";
+  ctx.shadowBlur=24;
+  ctx.fillStyle="#168dff";
+  ctx.beginPath();
+
+  for(let i=0;i<10;i++){
+   let a=-Math.PI/2+i*Math.PI/5;
+   let r=i%2===0?19:8;
+   let px=s.x+Math.cos(a)*r;
+   let py=sy+Math.sin(a)*r;
+   if(i===0)ctx.moveTo(px,py);
+   else ctx.lineTo(px,py);
+  }
+
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle="#d2f6ff";
+  ctx.lineWidth=2;
+  ctx.stroke();
+  ctx.restore();
+ }
+
+ // Checkpoint
+ for(let c of checkpoints){
+  ctx.fillStyle="#e9f4ff";
+  ctx.fillRect(c.x,c.y-50,5,50);
+  ctx.fillStyle=c.active?"#20e88c":"#ff9e3c";
+  ctx.fillRect(c.x+5,c.y-50,30,18);
+ }
+
+ // Finish
+ ctx.fillStyle="white";
+ ctx.fillRect(finishX,300,7,130);
+ ctx.fillStyle="#ffdd37";
+ ctx.fillRect(finishX+7,300,45,28);
+ ctx.fillStyle="#f04b4b";
+ ctx.fillRect(finishX+7,328,45,28);
+
+ drawPlayer();
+ ctx.restore();
+}
+
+// ================= PLAYER =================
+
+function drawPlayer(){
+ let x=player.x,y=player.y;
+
+ if(player.flying){
+  ctx.save();
+  ctx.shadowColor="#00bfff";
+  ctx.shadowBlur=22;
+  for(let i=0;i<5;i++){
+   ctx.fillStyle=i%2?"#80efff":"#20aaff";
+   ctx.fillRect(x-18-i*13,y+15+(i%2)*5,23,5);
+  }
+  ctx.restore();
+ }
+
+ // Kaki
+ ctx.fillStyle="#233d66";
+ ctx.fillRect(x+3,y+26,9,12);
+ ctx.fillRect(x+16,y+26,9,12);
+
+ // Sepatu
+ ctx.fillStyle="#f5f5ff";
+ ctx.fillRect(x,y+35,13,5);
+ ctx.fillRect(x+15,y+35,13,5);
+
+ // Badan
+ ctx.fillStyle=player.flying?"#078bff":"#247bd0";
+ ctx.fillRect(x+3,y+14,22,18);
+
+ ctx.fillStyle="#65bdff";
+ ctx.fillRect(x+5,y+16,8,12);
+
+ // Kepala
+ ctx.fillStyle="#edbd97";
+ ctx.fillRect(x+5,y+2,18,15);
+
+ ctx.fillStyle="#192d4c";
+ ctx.fillRect(x+4,y,20,7);
+
+ ctx.fillStyle="white";
+ ctx.fillRect(x+17,y+8,4,4);
+ ctx.fillStyle="#182a40";
+ ctx.fillRect(x+19,y+9,2,3);
+}
+
+// ================= COLLISION =================
+
+function overlap(a,b){
+ return a.x<b.x+b.w&&
+ a.x+a.w>b.x&&
+ a.y<b.y+b.h&&
+ a.y+a.h>b.y;
+}
+
+// SISTEM JUMP
+function doJump(){
+ if(!running||player.flying)return;
+
+ if(player.jumps>=player.maxJumps)return;
+
+ if(player.jumps===0){
+  player.vy=-8;
+ }else{
+  player.vy=-11;
+ }
+
+ player.grounded=false;
+ player.jumps++;
+
+ hud();
+}
+
+// ================= INPUT HP =================
+
+function bindMove(id,key){
+ const el=$(id);
+
+ const down=e=>{
+  e.preventDefault();
+  keys[key]=true;
+ };
+
+ const up=e=>{
+  e.preventDefault();
+  keys[key]=false;
+ };
+
+ el.addEventListener("pointerdown",down);
+ el.addEventListener("pointerup",up);
+ el.addEventListener("pointercancel",up);
+ el.addEventListener("lostpointercapture",up);
+}
+
+bindMove("left","left");
+bindMove("right","right");
+
+$("jump").addEventListener("pointerdown",e=>{
+ e.preventDefault();
+ doJump();
+});
+
+// ================= INPUT PC =================
+
+addEventListener("keydown",e=>{
+ if(e.code==="ArrowLeft"||e.code==="KeyA"){
+  keys.left=true;
+  e.preventDefault();
+ }
+
+ if(e.code==="ArrowRight"||e.code==="KeyD"){
+  keys.right=true;
+  e.preventDefault();
+ }
+
+ if(e.code==="Space"||e.code==="ArrowUp"||e.code==="KeyW"){
+  if(!e.repeat){
+   doJump();
+  }
+  e.preventDefault();
+ }
+});
+
+addEventListener("keyup",e=>{
+ if(e.code==="ArrowLeft"||e.code==="KeyA")keys.left=false;
+ if(e.code==="ArrowRight"||e.code==="KeyD")keys.right=false;
+});
+
+// ================= RESET =================
+
+function die(){
+ player.x=checkpoint.x;
+ player.y=checkpoint.y-player.h-2;
+ player.vx=0;
+ player.vy=0;
+ player.jumps=0;
+ player.flying=false;
+ powerTimer=0;
+ hud();
+ say("COBA LAGI!");
+}
+
+// ================= UPDATE =================
+
+function update(){
+ if(!running)return;
+
+ tick++;
+
+ if(messageTimer>0){
+  messageTimer--;
+  if(messageTimer===0)$("message").textContent="";
+ }
+
+ let speed=player.flying?7:4.2;
+
+ if(keys.left)player.vx=-speed;
+ else if(keys.right)player.vx=speed;
+ else player.vx*=.78;
+
+ // SKY SLIDE
+ if(player.flying){
+  powerTimer--;
+  player.vx=Math.max(player.vx,6.5);
+  player.vy=-1;
+
+  if(powerTimer<=0){
+   player.flying=false;
+   player.vy=1;
+   hud();
+   say("FLIGHT SELESAI");
+  }
+ }else{
+  player.vy+=.48;
+  player.vy=Math.min(player.vy,12);
+ }
+
+ player.x+=player.vx;
+ player.y+=player.vy;
+ player.x=Math.max(0,player.x);
+
+ // Platform collision: hanya ketika jatuh
+ player.grounded=false;
+
+ for(let p of platforms){
+  let horizontal=
+   player.x+player.w>p.x&&
+   player.x<p.x+p.w;
+
+  let oldBottom=player.y+player.h-player.vy;
+  let newBottom=player.y+player.h;
+
+  if(
+   horizontal&&
+   player.vy>=0&&
+   oldBottom<=p.y+2&&
+   newBottom>=p.y
+  ){
+   player.y=p.y-player.h;
+   player.vy=0;
+   player.grounded=true;
+   player.jumps=0;
+  }
+ }
+
+ // Duri
+ for(let s of spikes){
+  if(overlap(player,{
+   x:s.x+5,y:s.y+7,
+   w:s.w-10,h:s.h-7
+  })){
+   die();
+   return;
+  }
+ }
+
+ // Koin
+ for(let g of gems){
+  if(!g.taken&&Math.abs(player.x+player.w/2-g.x)<22&&
+  Math.abs(player.y+player.h/2-g.y)<28){
+   g.taken=true;
+   coins++;
+  }
+ }
+
+ // Checkpoint
+ for(let c of checkpoints){
+  if(player.x+player.w>c.x&&player.x<c.x+30){
+   if(!c.active){
+    c.active=true;
+    checkpoint={x:c.x,y:c.y};
+    say("CHECKPOINT!");
+   }
+  }
+ }
+
+ // Bintang hanya aktif jika sudah melakukan double jump
+ for(let s of stars){
+  if(s.taken)continue;
+
+  let sy=s.y+Math.sin(tick*.06+s.phase)*6;
+
+  let near=
+   Math.abs(player.x+player.w/2-s.x)<29&&
+   Math.abs(player.y+player.h/2-sy)<32;
+
+  if(near&&player.jumps>=2&&!player.flying){
+   s.taken=true;
+   player.flying=true;
+   player.vy=-2;
+   player.vx=7;
+   powerTimer=180;
+
+   hud();
+   say("⭐ SKY SLIDE!",100);
+  }
+ }
+
+ // Jatuh
+ if(player.y>H+200){
+  die();
+  return;
+ }
+
+ // Finish
+ if(player.x+player.w>=finishX){
+  if(level<10){
+   level++;
+   buildLevel();
+   say("LEVEL "+level+"!");
+  }else{
+   running=false;
+   $("menu").style.display="flex";
+   $("menu").querySelector("h1").textContent="🏆 YOU WIN!";
+   $("menu").querySelector("h3").textContent="PARKOUR MASTER!";
+  }
+ }
+
+ // Kamera
+ camera+=(player.x-W*.35-camera)*.12;
+ camera=Math.max(0,camera);
+
+ hud();
+}
+
+// ================= MAIN LOOP =================
+
+function draw(){
+ ctx.clearRect(0,0,W,H);
+ drawSky();
+ drawStreet();
+ drawWorld();
+}
+
+function loop(){
+ update();
+ draw();
+ requestAnimationFrame(loop);
+}
+
+buildLevel();
+loop();
+</script>
+</body>
+</html>
